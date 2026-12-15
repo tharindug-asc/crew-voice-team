@@ -7,7 +7,7 @@ employee identity is the central design constraint.** MVP due 31 Dec 2026.
 
 Read first: `README.md`, `CONTRIBUTING.md`, `docs/local/ARCHITECTURE.md`
 (older draft) and `docs/local/Crew voice architecture meeting summary.md`.
-The two MVP architecture diagrams are newer than both; see "Known conflicts".
+The two MVP architecture diagrams are newer than both; see "Decisions".
 
 ## Architecture in one paragraph
 
@@ -96,19 +96,35 @@ Portal sends answers with the token → Identity validates the token and makes
 transaction → at the round's close date a job shuffles answers, deletes
 participation and releases results if n ≥ 7.
 
-## Known conflicts (resolve before building)
+## Decisions
 
-- **.NET version**: newest diagram says .NET 10 LTS; an older one says .NET 11;
-  every `.csproj` targets `net11.0`. Ask before changing.
-- **Background jobs**: one diagram shows Hangfire, the other plain background
-  jobs (the review prefers hosted services). Not decided.
-- **Module and schema names**: diagrams use Identity and Feedback (schemas
-  `surveys`, `responses`, `feedback`, `audit`); older docs, the scaffold and
-  the local database script still use Users, Conversations and `users_app`
-  style roles.
-- **Anonymous endpoint group**: the older architecture had one for
-  `/api/conversations/*`. The diagrams show a token on every call. Treat all
-  endpoints as authenticated until told otherwise.
+- **.NET 11.** Every `.csproj` targets `net11.0`. Do not downgrade.
+- **Background jobs use Hangfire.** Hangfire stores job arguments in its own
+  tables, so arguments never carry identifiers or content (pass a `roundId`,
+  nothing else). Its tables live in their own `hangfire` schema with their own
+  logins (see Database), so job data never sits in a module schema.
+- **The modules are Identity and Feedback**, not Users and Conversations.
+  Schemas: `surveys`, `responses`, `feedback`, `audit`. The scaffold, the
+  local database script and `.env` still use the old names; use the new names
+  in new code and docs, and rename the old ones when you touch them.
+- **All endpoints are authenticated** (a token on every call). There is no
+  anonymous endpoint group. Treat it that way until told otherwise.
+- **Audit rows are written on the module's own connection and transaction.**
+  `IAuditLog.Record` (BuildingBlocks) inserts into `audit.hr_action` with
+  plain SQL, so the row commits or rolls back with the HR action. Every
+  module's runtime login has INSERT-only on `audit.hr_action` (no SELECT,
+  UPDATE or DELETE, and a trigger rejects UPDATE and DELETE). The app
+  generates the row ID, so no `RETURNING`. No module `DbContext` maps the
+  audit table. HR Admin reads the log through a separate SELECT-only
+  `audit_app` login. *Why:* a single database transaction is the only way to
+  guarantee an action never succeeds without its log row. An outbox or async
+  write could lose it.
+- **Migrations run in the deploy pipeline, never at app startup.** Each
+  schema has an `<module>_owner` login that owns it and is used only by the
+  EF migration bundle. The running app uses `<module>_app`, which has data
+  access only. *Why:* least privilege. A bug or injection in the app cannot
+  alter or drop tables, and no schema-changing secret sits in app config.
+  Local dev runs the same bundle.
 
 ## Commands
 
@@ -123,16 +139,22 @@ Frontend commands: see `frontend/` once it is scaffolded.
 
 ## Database
 
-One database (`crewvoice`), one schema and one login role per module, each
-limited to its own schema. `crewvoice_admin` is for setup only and must never
-appear in an app connection string. Never read or edit `.env`.
+One database (`crewvoice`). One schema per module (`surveys`, `responses`,
+`feedback`, `audit`) plus `hangfire`. Each schema has two logins:
+`<module>_owner` (migrations only, deploy step) and `<module>_app` (runtime,
+data access only), each limited to its own schema. The local script still
+creates the older single `users_app` style roles and needs updating to this.
+`crewvoice_admin` is for setup only and must never appear in an app
+connection string. Never read or edit `.env`.
 
 ## Git workflow
 
 - Branch: `<type>/<issue-number>-<short-slug>`, lowercase, max 50 chars.
 - Commits: `<type>(<scope>): <subject>`, imperative, lowercase, max 72 chars.
   Scopes: users, surveys, responses, conversations, blocks, web-employee,
-  web-admin, web, db, infra, ci.
+  web-admin, web, db, infra, ci. These are the scopes the PR check accepts
+  today; use `users` for Identity and `conversations` for Feedback until the
+  workflow is updated.
 - PR title is a Conventional Commit; description has `Closes #<n>` on its
   own line. Squash merge only. Add `privacy-review` for anonymity-sensitive
   changes.

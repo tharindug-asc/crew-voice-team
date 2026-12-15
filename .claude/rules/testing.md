@@ -38,12 +38,13 @@ enforce anything yet: add the rule tests when you add or change a rule in
   are real.
 - The database must be built by the same script as local dev
   (`infrastructure/docker/postgres/init/01-modules.sh`), so every module's
-  schema and role exists. That script still creates the older `users` and
-  `conversations` schemas; update it to the new module set first. Which
-  runner provides the database (Testcontainers or the compose database) is
-  not decided; Testcontainers is recommended because it never touches local
-  data. It needs a package added to `IntegrationTests`.
-- Connect as the module's own role. Use `crewvoice_admin` only in setup.
+  schema and both of its logins exist (`<module>_owner`, `<module>_app`). That
+  script still creates the older `users` and `conversations` schemas and
+  single `_app` roles; update it to the new module set first. Integration
+  tests use Testcontainers (add the package to `IntegrationTests`) and mount
+  that script, so tests never touch local data.
+- Connect as the module's `_app` role. Use `_owner` only to run the migration
+  bundle and `crewvoice_admin` only in setup.
   Never wipe a shared database.
 - Use test tokens with the Employee, HR and HR Admin roles. Never real Entra
   tokens.
